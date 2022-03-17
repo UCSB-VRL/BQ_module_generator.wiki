@@ -1,2 +1,10 @@
 # Overview
-BQ_module_generator is written such that users wanting to create a Bisque module don't have to 
+BQ_module_generator has 3 components:
+* bqmod (A command-line interface): Generates the module xml.
+* PythonScriptaWrapper: Parses module xml, establishes communication with Bisque, runs module.
+* BQ_run_module.py: User-defined file called by PythonScriptWrapper that reads data from container, pre-processes it, runs inference, and returns output paths.
+
+BQ_module_generator is structured such that users don't need to edit the PythonScriptWrapper or xml files to create modules. These files are the most tedious and time-consuming part of the process. The PythonScriptWrapper in this repo has been written such that it can establish communication between Bisque and modules that follow certain naming conventions and guidelines. This allows users to build modules by only dealing with their own code rather than learning to use the Bisque API. Furthermore, users can utilize a command-line interface (CLI) to generate a standardized xml file of their module that PythonScriptWrapper can parse and establish communication with Bisque. This CLI sets the configuration of the module with easy-to-use commands in the terminal. Finally, the BQ_run_module.py is the only code that the user needs to write in order to create their module. This file will have a run_module function which will be called by PythonScriptWrapper at runtime. This function will have to follow some specific naming conventions and structure in order to correctly parse the arguments being passed by PythonScriptWrapper as well as return the appropriate data.
+
+# PythonScriptWrapper.py
+PythonScriptWrapper reads and parses the module xml to identify the number, types, and names of the inputs and outputs in a module. This is how it is able to establish communication with Bisque for modules with a wide variety of input/ouput types and quantities.  
