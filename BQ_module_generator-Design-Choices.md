@@ -8,12 +8,14 @@ BQ_module_generator is structured such that users don't need to edit the PythonS
 
 # PythonScriptWrapper.py
 PythonScriptWrapper reads and parses the module xml to identify the number, types, and names of the inputs and outputs in a module. This is how it is able to establish communication with Bisque for modules with a wide variety of input/output types and quantities. PythonScriptWrapper has x main components.
-* main: parses arguments, ensures all necessary credentials are passed, initializes Bisque session, calls run function, and calls upload_results function.
-* setup -> self.mex_parameter_parser: Parses input of the xml and add it to options attribute unless set already.
-* run: fetches inputs from xml and creates input_path_dict which is a dictionary with paths within the container of the inputs as values. It then passes this dictionary to the user defined run_module function and gets the output paths in the container. Finally, it uploads the results from the container to bisque using the appropriate service and returns a list of xml tags (string) that specifies the output path in Bisque.
-* teardown: takes the output xml tags set in run, creates an output xml tag that contains all output tags with their respective uri, and passes this to finish_session which updates the mex with this output tag.
+* __main:__ parses arguments, ensures all necessary credentials are passed, initializes Bisque session, calls run function, and calls upload_results function.
+  * __setup:__ updates mex message, calls mex_parameter_parser, and instantiates self.output_resources list
+     * __self.mex_parameter_parser:__ Parses input of the mex XML ___which is different from the module XML___, and add it to options attribute unless set already.
+  * __run:__ fetches inputs from xml and creates input_path_dict which is a dictionary with paths within the container of the inputs as values. It then passes this dictionary to the user-defined run_module function and gets the output paths in the container. Finally, it uploads the results from the container to bisque using the appropriate service and returns a list of xml tags (string) that specifies the output path in Bisque.
+  * __teardown:__ takes the output xml tags set in run, creates an output xml tag that contains all output tags with their respective uri, and passes this to finish_session which updates the mex with this output tag.
 
-### main
+## main
+The main function calls each component in a series of try catch blocks which helps debug errors. You should read through it below and pay attention to the comments to understand what each section does.
 ```python
     def main(self):
         parser = optparse.OptionParser()
@@ -24,7 +26,6 @@ PythonScriptWrapper reads and parses the module xml to identify the number, type
         parser.add_option('--user', dest="user")
         parser.add_option('--pwd', dest="pwd")
         parser.add_option('--root', dest="root")
-        # parser.add_option('--resource_url', dest="resource_url")
 
         (options, args) = parser.parse_args()
 
@@ -35,8 +36,7 @@ PythonScriptWrapper reads and parses the module xml to identify the number, type
         fh.setFormatter(formatter)
         log.addHandler(fh)
 
-        try:  # pull out the mex
-
+        try:  # pull out the mex url and bisque token
             if not options.mexURL:
                 options.mexURL = sys.argv[-2]
             if not options.token:
@@ -44,18 +44,17 @@ PythonScriptWrapper reads and parses the module xml to identify the number, type
         except IndexError:  # no argv were set
             pass
 
-        if not options.stagingPath:
+        if not options.stagingPath: # Path where logs, outputs, and run information are saved
             options.stagingPath = ''
 
         log.debug('\n\nPARAMS : %s \n\n Options: %s' % (args, options))
         self.options = options
 
         if self.validate_input():
-
-            # initalizes if user and password are provided
+            # Initializes if user and password are provided
             if (self.options.user and self.options.pwd and self.options.root):
 
-                try:
+                try: # Initialize a local Bisque session with passed parameters
                     self.bqSession = BQSession().init_local(self.options.user, self.options.pwd,
                                                             bisque_root=self.options.root)
                     self.options.mexURL = self.bqSession.mex.uri
@@ -63,7 +62,7 @@ PythonScriptWrapper reads and parses the module xml to identify the number, type
                 except:
                     return
 
-            # initalizes if mex and mex token is provided
+            # Initializes Bisque session from mex if mex and token are provided
             elif (self.options.mexURL and self.options.token):
 
                 try:
@@ -74,21 +73,30 @@ PythonScriptWrapper reads and parses the module xml to identify the number, type
             else:
                 raise ScriptError('Insufficient options or arguments to start this module')
 
-            try:
+            try: # Calls mex_parameter_parser which parser the mex xml and adds the input uris to self.options
                 self.setup()
             except Exception as e:
                 log.exception("Exception during setup")
                 self.bqSession.fail_mex(msg="Exception during setup: %s" % str(e))
                 return
-            ####
+
             try:
+                '''Fetches input resource names, types, and quantity from module xml which it then uses to pull 
+                resources from  Bisque into the container. It calls the run_module function from the user defined 
+                BQ_module_genrator which returns the paths inside the container of each output file. It then passes
+                these paths to upload_results which uploads each output in the container to Bisque using its respective
+                type service.
+                '''
                 self.run()
             except (Exception, ScriptError) as e:
                 log.exception("Exception during run")
                 self.bqSession.fail_mex(msg="Exception during run: %s" % str(e))
                 return
-            ##
+
             try:
+                '''Create an output xml node with all output tags and values necessary to update the mex and display
+                the outputs on the module page.
+                '''
                 self.tear_down()
             except (Exception, ScriptError) as e:
                 log.exception("Exception during tear_down")
@@ -96,5 +104,5 @@ PythonScriptWrapper reads and parses the module xml to identify the number, type
                 return
 
             self.bqSession.close()
-        log.debug('Session Close')
+        log.debug('Session Closed')
 ```
