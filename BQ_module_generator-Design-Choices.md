@@ -6,6 +6,25 @@ BQ_module_generator has 3 main components:
 
 BQ_module_generator is structured such that users don't need to edit the PythonScriptWrapper or xml files to create modules. These files are the most tedious and time-consuming part of the process. The PythonScriptWrapper in this repo has been written such that it can establish communication between Bisque and modules that follow certain naming conventions and guidelines. This allows users to build modules by only dealing with their own code rather than learning to use the Bisque API. Furthermore, users can utilize a command-line interface (CLI) to generate a standardized xml file of their module that PythonScriptWrapper can parse and establish communication with Bisque. This CLI sets the configuration of the module with easy-to-use commands in the terminal. Finally, the BQ_run_module.py is the only code that the user needs to write in order to create their module. This file will have a run_module function which will be called by PythonScriptWrapper at runtime. This function will have to follow some specific naming conventions and structure in order to correctly parse the arguments being passed by PythonScriptWrapper as well as return the appropriate data.
 
+# bqmod
+Bqmod is the command-line interface that helps users set the configuration settings needed to generate the module xml file. This file is read by both Bisque and PythonScriptWrapper. Bqmod is implemented in bqmodule.py with the help of the click library. To get familiar with this library, read the [click library documentation](https://click.palletsprojects.com/en/8.1.x/).
+
+The main steps for bqmod are:
+1. Create bqconfig file with 'bqmod init' in {ModuleName} folder
+2. Set module name, author, and short description with 'bqmod set'
+3. Set input resource types and names with 'bqmod inputs'
+4. Set output types and names with 'bqmod outputs'
+5. Review module configurations with 'bqmod summary'
+6. Check BQ_run_module dictionary keys match bqmowd input/output names with 'bqmod check_config'
+7. Create module files with 'bqmod create_module'
+8. Generate help.html from help.md with 'bqmod gen_help_html'
+
+There are a number of functions in bqmodule.py that are used for dealing with each of the bqmod commands. Most are very well documented in the code and you can read more about them there, some that might need a little more attention are:
+* __bqmod:__ This is what click refers to as the group command since all commands under it will need to be prefixed by `bqmod` command. Thus, anytime we call a command, the code in the bqmod function will run first. We can control the behavior of this bqmod function with respect to which subcommand is called by using the ctx.invoked_subcommand attribute, `if ctx.invoked_subcommand == 'init': pass`. By default, this function will always load in the bqconfig.json file present in the current directory into a dictionary saved as the [context object](https://click.palletsprojects.com/en/8.1.x/complex/#contexts) `ctx.obj`. Only when the invoked subcommand is `init`, will this not happen since it probably means there is no bqconfig.json created yet or the user means to overwrite it. As you may read in the click documentation, any command you wish to be part of this group will use the decorator `@bqmod.command("name_of_command")`. The `ctx.obj` mentioned earlier is an object passed to all commands of the bqmod group that have the decorator `@click.pass_context`. We use it in bqmod to pass the dictionary stored in bqconfig.json in order to make changes, append to it, and eventually to created the module xml. 
+* __download_files:__ This function is used to pull the necessary files into the module folder, if the URL for any file changes, it must be reflected here.
+* __check_config_main:__ As explained in the README of the project, the dictionary keys used in BQ_run_module must match the input and output names set in the CLI. In order to avoid bugs, this function checks whether there are any inconsistencies between these.
+
+
 # PythonScriptWrapper.py
 PythonScriptWrapper reads and parses the module xml to identify the number, types, and names of the inputs and outputs in a module. This is how it is able to establish communication with Bisque for modules with a wide variety of input/output types and quantities. PythonScriptWrapper has x main components.
 * __main:__ parses arguments, ensures all necessary credentials are passed, initializes Bisque session, calls run function, and calls upload_results function.
@@ -16,96 +35,3 @@ PythonScriptWrapper reads and parses the module xml to identify the number, type
       * __run_module:__ This will be the user-defined function imported from BQ_run_module.py. It will take the `input_path_dict` created in `fetch_input_resources` and the `output_folder_path` defined in `__run__`. It will return a dictionary `self.output_data_path_dict` which will contain the paths to each output within the container indexed by the output name set with `bqmod inputs -{i,f,t} -n {output_name}`. 
       * __upload_results:__ Instantiates `output_resources` which is a list of xml tag strings for each output defined in the module xml. 
   * __teardown:__ takes the output xml tags set in run, creates an output xml tag that contains all output tags with their respective uri, and passes this to finish_session which updates the mex with this output tag.
-
-## main
-The main function calls each component in a series of try catch blocks which helps debug errors. You should read through it below and pay attention to the comments to understand what each section does.
-```python
-    def main(self):
-        parser = optparse.OptionParser()
-        parser.add_option('--mex_url', dest="mexURL")
-        parser.add_option('--module_dir', dest="modulePath")
-        parser.add_option('--staging_path', dest="stagingPath")
-        parser.add_option('--bisque_token', dest="token")
-        parser.add_option('--user', dest="user")
-        parser.add_option('--pwd', dest="pwd")
-        parser.add_option('--root', dest="root")
-
-        (options, args) = parser.parse_args()
-
-        fh = logging.FileHandler('scriptrun.log', mode='a')
-        fh.setLevel(logging.DEBUG)
-        formatter = logging.Formatter('[%(asctime)s] %(levelname)8s --- %(message)s ' +
-                                      '(%(filename)s:%(lineno)s)', datefmt='%Y-%m-%d %H:%M:%S')
-        fh.setFormatter(formatter)
-        log.addHandler(fh)
-
-        try:  # pull out the mex url and bisque token
-            if not options.mexURL:
-                options.mexURL = sys.argv[-2]
-            if not options.token:
-                options.token = sys.argv[-1]
-        except IndexError:  # no argv were set
-            pass
-
-        if not options.stagingPath: # Path where logs, outputs, and run information are saved
-            options.stagingPath = ''
-
-        log.debug('\n\nPARAMS : %s \n\n Options: %s' % (args, options))
-        self.options = options
-
-        if self.validate_input():
-            # Initializes if user and password are provided
-            if (self.options.user and self.options.pwd and self.options.root):
-
-                try: # Initialize a local Bisque session with passed parameters
-                    self.bqSession = BQSession().init_local(self.options.user, self.options.pwd,
-                                                            bisque_root=self.options.root)
-                    self.options.mexURL = self.bqSession.mex.uri
-
-                except:
-                    return
-
-            # Initializes Bisque session from mex if mex and token are provided
-            elif (self.options.mexURL and self.options.token):
-
-                try:
-                    self.bqSession = BQSession().init_mex(self.options.mexURL, self.options.token)
-                except:
-                    return
-
-            else:
-                raise ScriptError('Insufficient options or arguments to start this module')
-
-            try: # Calls mex_parameter_parser which parser the mex xml and adds the input uris to self.options
-                self.setup()
-            except Exception as e:
-                log.exception("Exception during setup")
-                self.bqSession.fail_mex(msg="Exception during setup: %s" % str(e))
-                return
-
-            try:
-                '''Fetches input resource names, types, and quantity from module xml which it then uses to pull 
-                resources from  Bisque into the container. It calls the run_module function from the user defined 
-                BQ_module_genrator which returns the paths inside the container of each output file. It then passes
-                these paths to upload_results which uploads each output in the container to Bisque using its respective
-                type service.
-                '''
-                self.run()
-            except (Exception, ScriptError) as e:
-                log.exception("Exception during run")
-                self.bqSession.fail_mex(msg="Exception during run: %s" % str(e))
-                return
-
-            try:
-                '''Create an output xml node with all output tags and values necessary to update the mex and display
-                the outputs on the module page.
-                '''
-                self.tear_down()
-            except (Exception, ScriptError) as e:
-                log.exception("Exception during tear_down")
-                self.bqSession.fail_mex(msg="Exception during tear_down: %s" % str(e))
-                return
-
-            self.bqSession.close()
-        log.debug('Session Closed')
-```
